@@ -1042,6 +1042,14 @@ void SetDefaultGameConfig(void)
     myConfig.reserved8   = 0;
     myConfig.reserved9   = 0xA5;    // So it's easy to spot on an "upgrade" and we can re-default it
     myConfig.reserved10  = 0xA5;    // So it's easy to spot on an "upgrade" and we can re-default it
+    
+    // ---------------------------------------------------------------------------------------
+    // Generally non banking games can run without frameskip even on the older DS hardware... 
+    // ---------------------------------------------------------------------------------------
+    if (!isDSiMode() && file_size <= (32*1024))
+    {
+        myConfig.frameSkip   = 0;
+    }
 
     // ----------------------------------------------------------------------------------
     // A few games don't want more than 4 max sprites (they pull tricks that rely on it)
@@ -1491,7 +1499,7 @@ const struct options_t Option_Table[3][20] =
     // Page 1
     {
         {"OVERLAY",        {"GENERIC", "FULL KEYBOARD", "ALPHA KEYBOARD", "WARGAMES", "MOUSETRAP", "GATEWAY", "SPY HUNTER", "FIX UP MIX UP", "BOULDER DASH", "QUINTA ROO", "2010", "SPACE SHUTTLE", "UTOPIA", "BLACKJACK", "WAR ROOM"}, &myConfig.overlay,  15},
-        {"FRAME SKIP",     {"OFF", "SHOW 3/4", "SHOW 1/2"},                                                                                                                                     &myConfig.frameSkip,  3},
+        {"FRAME SKIP",     {"OFF", "SHOW 3/4"},                                                                                                                                                 &myConfig.frameSkip,  2},
         {"FRAME BLEND",    {"OFF", "ON"},                                                                                                                                                       &myConfig.frameBlend, 2},
         {"VIDEO TYPE",     {"NTSC", "PAL"},                                                                                                                                                     &myConfig.isPAL,      2},
         {"MAX SPRITES",    {"32",  "4"},                                                                                                                                                        &myConfig.maxSprites, 2},

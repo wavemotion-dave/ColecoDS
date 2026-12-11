@@ -29,7 +29,7 @@
 #include "lzav.h"
 #include "printf.h"
 
-#define COLECODS_SAVE_VER   0x0022  // Change this if the basic format of the .SAV file changes. Invalidates older .sav files.
+#define COLECODS_SAVE_VER   0x0023  // Change this if the basic format of the .SAV file changes. Invalidates older .sav files.
 
 // -----------------------------------------------------------------------------------------------------
 // Since the main MemoryMap[] can point to differt things (RAM, ROM, BIOS, etc) and since we can't rely
@@ -126,7 +126,7 @@ void colecoSaveState(void)
     int comp_len = lzav_compress_default( RAM_Memory, COMPRESS_BUFFER, 0x10000, max_len );
 
     if (retVal) retVal = fwrite(&comp_len,          sizeof(comp_len), 1, handle);
-    if (retVal) retVal = fwrite(COMPRESS_BUFFER,     comp_len,         1, handle);
+    if (retVal) retVal = fwrite(COMPRESS_BUFFER,    comp_len,         1, handle);
 
     // And the Memory Map - we must only save offsets so that this is generic when we change code and memory shifts...
     for (u8 i=0; i<8; i++)
@@ -199,7 +199,7 @@ void colecoSaveState(void)
 
     // Write PSG SN and AY sound chips...
     if (retVal) retVal = fwrite(&mySN, sizeof(mySN),1, handle);
-    if (retVal) retVal = fwrite(&myAY, sizeof(myAY),1, handle);
+    if (retVal) retVal = fwrite(&myAY, sizeof(myAY)- 16,1, handle);
 
     // Write the Super Game Module stuff
     if (retVal) retVal = fwrite(&sgm_enable, sizeof(sgm_enable), 1, handle);
@@ -504,7 +504,7 @@ void colecoLoadState(void)
 
             // Read PSG SN and AY sound chips...
             if (retVal) retVal = fread(&mySN, sizeof(mySN),1, handle);
-            if (retVal) retVal = fread(&myAY, sizeof(myAY),1, handle);
+            if (retVal) retVal = fread(&myAY, sizeof(myAY)- 16,1, handle);
 
             // Load the Super Game Module stuff
             if (retVal) retVal = fread(&sgm_enable, sizeof(sgm_enable), 1, handle);

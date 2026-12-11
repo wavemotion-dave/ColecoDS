@@ -15,7 +15,7 @@
 #include <string.h>
 #include "C24XX.h"
 
-#define VERSIONCLDS "V11.0"
+#define VERSIONCLDS "V11.2"
 
 extern u32 debug[0x10];
 

@@ -412,9 +412,11 @@ If a game just isn't running at the right speed or has periods of slowdown (not
 attributed to the actual game), here are the things you can try in the order I 
 would personally try them:
 * If it's a Colecovision game, make sure 'RAM MIRROR' is disabled. Only a few games need this (it will crash if you set it wrong).
-* Turn off Vertical Sync
-* Turn on Frame Skip - there are two settings here... show 3/4 (light frame skip) and show 1/2 (heavy frame skip)
+* Turn off Vertical Sync if you are desperate.
+* Turn on Frame Skip - this will show 3/4 frames and generally not be noticeable and will give you a nice speed boost.
 * Set Max Sprites to 4
+
+Having said all that... the DSi should run everything at the full framerate with zero frameskip needed. The DS-Lite/Phat older hardware should only need light frameskip on the more complex banking games.
 
 Compile Instructions :
 -----------------------
@@ -441,6 +443,16 @@ And then move the soundbank.h file to the arm9/sources directory
 
 Versions :
 -----------------------
+V11.2: 11-Dec-2026 by wavemotion-dave
+* Rewrite of Screen 1 and Screen 2 drawing in ARM9 assembly to improve speed by almost 7%.
+* Megacart banking is now faster with new optimized routines especially helpful on the DS-Lite/Phat.
+* Aggressive frameskip removed. No longer needed. Lite frameskip is now only employed on the most complex games and only for the DS-Lite/Phat.
+* Fix for AY save/restore state so rare crash is avoided. I had to change the savestate format - so older save states won't load.
+* Fix for AY and SN so it now has silence at 0 and avoids any pops/clicks when sound starts for each game.
+* Slight AY pitch correction.
+* Volume boosted by 25% across the board.
+* Other minor improvements and updates as time permitted.
+
 V11.1: 22-Oct-2026 by wavemotion-dave
 * Hotfix for DS-Lite/Phat save of configuration and save states. Compression algorithm could run out of memory!
 * Built-in patch for the buggy Star Force included and should be automatically applied.

@@ -662,9 +662,9 @@ u8 loadrom(const char *filename, u8 * ptr)
         romBankMask = 0x00;         // No bank mask until proven otherwise
         mapperMask = 0x00;          // No MSX mapper mask
   
-        // Cache the first 256K of the ROM into fast VRAM for possible use...
+        // Cache the first 272K of the ROM into fast VRAM for possible use...
         u8 *fastROM = (u8*) (0x06860000);
-        memcpy(fastROM, ROM_Memory, (256 * 1024));
+        memcpy(fastROM, ROM_Memory, (272 * 1024));
 
         // The SordM5 has one game that needs patching to run...
         if (sordm5_mode)
@@ -797,7 +797,6 @@ u8 loadrom(const char *filename, u8 * ptr)
                 {
                     ROM_Memory[0x707A] = 0x00;
                     ROM_Memory[0x707B] = 0x00;
-                    debug[3] = 356;
                 }
             }            
         }
@@ -821,7 +820,7 @@ u8 loadrom(const char *filename, u8 * ptr)
             else if (myConfig.cvMode == CV_MODE_SUPERCART) // These are the Super Game Cart types... of varying EE sizes
             {
 // SGC Removed - and without the full supercart.c even enabling this and rebuilding won't work                
-#if 0
+#if 1
                 bSuperGameCart = 1;
                 SuperGameCartSetup(romSize);
                 memcpy(ptr, ROM_Memory, 0x2000);
@@ -879,7 +878,7 @@ u8 loadrom(const char *filename, u8 * ptr)
   {
       // Turn on the optimized Colecovision CPU driver for carts less than 32K by default
       bSuperSimplifiedMemory = ((!bActivisionPCB && !bSuperGameCart && !adam_mode && (romSize <= (32*1024))) ? 1:0);
-    
+      
       // And then selectively turn on the optimized driver for some of the larger games...       
       if (file_crc == 0x851efe57) bSuperSimplifiedMemory = 1;  // 1942
       if (file_crc == 0x91636750) bSuperSimplifiedMemory = 1;  // Adventure Island

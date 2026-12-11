@@ -61,9 +61,6 @@ u8 XBuf_A[256*192] ALIGN(32) = {0}; // TMS9918 screen is 256x192 - Ping Pong Buf
 u8 XBuf_B[256*192] ALIGN(32) = {0}; // TMS9918 screen is 256x192 - Ping Pong Buffer B
 u8 *XBuf __attribute__((section(".dtcm"))) = XBuf_A;
 
-// Look up table for colors - pre-generated and in VRAM for maximum speed!
-u32 (*lutTablehh)[16][16] __attribute__((section(".dtcm"))) = (void*)0x068A0000;    // this is actually 16x16x16x4 = 16K
-
 // For 16K only VDP modes
 u8 vdp_16k_mode_only __attribute__((section(".dtcm"))) = 0;
 
@@ -470,42 +467,71 @@ ITCM_CODE void RefreshLine0(u8 Y)
 /** Refresh line Y (0..191) of SCREEN1, including sprites   **/
 /** in this line.                                           **/
 /*************************************************************/
-ITCM_CODE void RefreshLine1(u8 uY) 
+// SCREEN1 line: 32 characters, two per 4-word store. Uses NibMask.
+// r0=dest r1=names r2=ChrGen+row r3=ColTab
+__attribute__((naked, noinline, noclone, target("arm"))) ITCM_CODE
+void DrawLine1(u32 *P, const u8 *T, const u8 *Gen, const u8 *Col)
 {
-  register byte K=0,Offset,FC,BC;
-  register u8 *T;
-  register u32 *P;
-  u8 lastT;
+  asm volatile(
+    ".macro DEC1 lo, hi            @ char in lr\n"
+    "mov     r8, lr\n"
+    "mov     r6, lr, lsr #3\n"
+    "ldrb    r6, [r3, r6]            @ colour = ColTab[char>>3]\n"
+    "ldrb    lr, [r2, lr, lsl #3]    @ pattern\n"
+    "and     \\lo, r6, #15            @ BC\n"
+    "eor     r6, \\lo, r6, lsr #4     @ FC^BC\n"
+    "orr     \\lo, \\lo, \\lo, lsl #8\n"
+    "orr     \\lo, \\lo, \\lo, lsl #16\n"
+    "orr     r6, r6, r6, lsl #8\n"
+    "orr     r6, r6, r6, lsl #16\n"
+    "and     \\hi, lr, #15\n"
+    "mov     lr, lr, lsr #4\n"
+    "ldr     \\hi, [r7, \\hi, lsl #2]\n"
+    "ldr     lr, [r7, lr, lsl #2]\n"
+    "and     \\hi, \\hi, r6\n"
+    "and     lr, lr, r6\n"
+    "eor     \\hi, \\hi, \\lo\n"
+    "eor     \\lo, lr, \\lo\n"
+    ".endm\n"
+    "push    {r4, r6-r11, lr}\n"
+    "ldr     r7, =NibMask\n"
+    "add     r4, r1, #32             @ end of name row\n"
+    "mov     r8, #0x100              @ matches no character\n"
+    "0:\n"
+    "ldrb    lr, [r1], #1\n"
+    "mov     r9, r11                 @ assume repeat\n"
+    "mov     r10, r12\n"
+    "cmp     lr, r8\n"
+    "beq     1f\n"
+    "DEC1    r9, r10\n"
+    "1:\n"
+    "ldrb    lr, [r1], #1\n"
+    "mov     r11, r9\n"
+    "mov     r12, r10\n"
+    "cmp     lr, r8\n"
+    "beq     2f\n"
+    "DEC1    r11, r12\n"
+    "2:\n"
+    "stmia   r0!, {r9-r12}\n"
+    "cmp     r1, r4\n"
+    "blo     0b\n"
+    "pop     {r4, r6-r11, pc}\n"
+    ".ltorg\n"
+    ".purgem DEC1\n"
+  );
+}
 
-  P=(u32*) (XBuf+(uY<<8));
-  u32 ptLow = 0; u32 ptHigh = 0;
+/** RefreshLine1() *******************************************/
+/** Refresh line Y (0..191) of SCREEN1, including sprites   **/
+/*************************************************************/
+ITCM_CODE void RefreshLine1(u8 uY) {
+  u32 *P = (u32*)(XBuf+(uY<<8));
 
-  if(!ScreenON) 
+  if (!ScreenON)
     memset(P,BGColor,256);
-  else 
+  else
   {
-    T=ChrTab+((int)(uY&0xF8)<<2);
-    Offset=uY&0x07;
-
-    lastT = ~(*T);
-      
-    for(int X=0;X<32;X++) 
-    {
-      if (lastT != *T)
-      {
-          lastT=*T;
-          BC=ColTab[lastT>>3];
-          K=ChrGen[((int)lastT<<3)+Offset];
-          FC=BC>>4;
-          BC=BC&0x0F;
-          u32* ptLut = (u32*) (lutTablehh[FC][BC]);
-          ptLow = *(ptLut + ((K>>4)));
-          ptHigh= *(ptLut + ((K & 0xF)));
-      }
-      *P++ = ptLow;
-      *P++ = ptHigh;
-      T++;
-    }
+    DrawLine1(P, ChrTab+((uY&0xF8)<<2), ChrGen+(uY&0x07), ColTab);
     RefreshSprites(uY);
   }
 }
@@ -514,46 +540,94 @@ ITCM_CODE void RefreshLine1(u8 uY)
 /** Refresh line Y (0..191) of SCREEN2, including sprites   **/
 /** in this line.                                           **/
 /*************************************************************/
-ITCM_CODE void RefreshLine2(u8 uY) {
-  u32 *P;
-  register byte FC,BC;
-  register byte K,*T;
-  u16 J,I;
+// Byte 0 (leftmost pixel) comes from bit 3 of the nibble.
+DTCM_DATA u32 NibMask[16] = {
+  0x00000000, 0xFF000000, 0x00FF0000, 0xFFFF0000,
+  0x0000FF00, 0xFF00FF00, 0x00FFFF00, 0xFFFFFF00,
+  0x000000FF, 0xFF0000FF, 0x00FF00FF, 0xFFFF00FF,
+  0x0000FFFF, 0xFF00FFFF, 0x00FFFFFF, 0xFFFFFFFF
+};
 
-  P=(u32*)(XBuf+(uY<<8));
-
-  if (!ScreenON) 
-    memset(P,BGColor,256);
-  else 
-  {
-    u32 ptLow = 0; u32 ptHigh = 0;
-      
-    J   = ((u16)((u16)uY&0xC0)<<5)+(uY&0x07);
-    T   = ChrTab+((u16)((u16)uY&0xF8)<<2);
-    u8 lastT = ~(*T);
-
-    for(int X=0;X<32;X++)
-    {
-      if (lastT != *T)
-      {
-          lastT = *T;
-          I    = (u16)lastT<<3;
-          K    = ColTab[(J+I)&ColTabM];
-          FC   = (K>>4);
-          BC   = K & 0x0F;
-          K    = ChrGen[(J+I)&ChrGenM];
-          u32* ptLut = (u32*)(lutTablehh[FC][BC]);
-          ptLow = *(ptLut + ((K>>4)));
-          ptHigh = *(ptLut + ((K & 0xF)));
-      } 
-      *P++ = ptLow;
-      *P++ = ptHigh;
-      T++;
-    }
-      
-    RefreshSprites(uY);
-  }    
+// r0=dest r1=names r2=ChrGen r3=ColTab, J/GenM/ColM on the stack.
+// r8=last char, r9,r10=first char, r11,r12=second (and cache).
+__attribute__((naked, noinline, noclone, target("arm"))) ITCM_CODE
+void DrawLine2(u32 *P, const u8 *T, const u8 *Gen, const u8 *Col,
+               u32 J, u32 GenM, u32 ColM)
+{
+  asm volatile(
+    "    .macro DECODE lo, hi            @ char in lr\n"
+    "    mov     r8, lr\n"
+    "    orr     \\hi, r4, lr, lsl #3     @ J | (char<<3)\n"
+    "    ldr     r6, [sp, #48]           @ ColM\n"
+    "    and     lr, \\hi, r5\n"
+    "    and     r6, \\hi, r6\n"
+    "    ldrb    r6, [r3, r6]            @ colour byte\n"
+    "    ldrb    lr, [r2, lr]            @ pattern byte\n"
+    "    and     \\lo, r6, #15            @ BC\n"
+    "    eor     r6, \\lo, r6, lsr #4     @ FC^BC\n"
+    "    orr     \\lo, \\lo, \\lo, lsl #8\n"
+    "    orr     \\lo, \\lo, \\lo, lsl #16\n"
+    "    orr     r6, r6, r6, lsl #8\n"
+    "    orr     r6, r6, r6, lsl #16\n"
+    "    and     \\hi, lr, #15\n"
+    "    mov     lr, lr, lsr #4\n"
+    "    ldr     \\hi, [r7, \\hi, lsl #2]\n"
+    "    ldr     lr, [r7, lr, lsl #2]\n"
+    "    and     \\hi, \\hi, r6\n"
+    "    and     lr, lr, r6\n"
+    "    eor     \\hi, \\hi, \\lo\n"
+    "    eor     \\lo, lr, \\lo\n"
+    "    .endm\n"
+    "    push    {r4-r11, lr}\n"
+    "    sub     sp, sp, #4\n"
+    "    ldr     r4, [sp, #40]\n"
+    "    ldr     r5, [sp, #44]\n"
+    "    ldr     r7, =NibMask\n"
+    "    add     lr, r1, #32\n"
+    "    str     lr, [sp]\n"
+    "    mov     r8, #0x100              @ matches no character\n"
+    "0:\n"
+    "    ldrb    lr, [r1], #1\n"
+    "    mov     r9, r11                 @ assume repeat (fills load delay)\n"
+    "    mov     r10, r12\n"
+    "    cmp     lr, r8\n"
+    "    beq     1f\n"
+    "    DECODE  r9, r10\n"
+    "1:\n"
+    "    ldrb    lr, [r1], #1\n"
+    "    mov     r11, r9\n"
+    "    mov     r12, r10\n"
+    "    cmp     lr, r8\n"
+    "    beq     2f\n"
+    "    DECODE  r11, r12\n"
+    "2:\n"
+    "    ldr     lr, [sp]\n"
+    "    stmia   r0!, {r9-r12}\n"
+    "    cmp     r1, lr\n"
+    "    blo     0b\n"
+    "    add     sp, sp, #4\n"
+    "    pop     {r4-r11, pc}\n"
+    "    .ltorg\n"
+    "    .purgem DECODE\n"
+  );
 }
+
+/** RefreshLine2() *******************************************/
+/** Refresh line Y (0..191) of SCREEN2, including sprites   **/
+/*************************************************************/
+ITCM_CODE void RefreshLine2(u8 uY) {
+  u32 *P = (u32*)(XBuf+(uY<<8));
+
+  if (!ScreenON)
+    memset(P,BGColor,256);
+  else
+  {
+    DrawLine2(P, ChrTab+((uY&0xF8)<<2), ChrGen, ColTab,
+              ((uY&0xC0)<<5)+(uY&0x07), ChrGenM, ColTabM);
+    RefreshSprites(uY);
+  }
+}
+
 
 /** RefreshLine3() *******************************************/
 /** Refresh line Y (0..191) of SCREEN3, including sprites   **/
@@ -1009,32 +1083,6 @@ void Reset9918(void)
         vdp_int_source = INT_NMI;
     }
     my_config_clear_int = myConfig.clearInt;
-   
-    // ---------------------------------------------------------------
-    // Our background/foreground color table makes computations FAST!
-    // ---------------------------------------------------------------
-    int colfg,colbg;
-    for (colfg=0;colfg<16;colfg++) {
-        for (colbg=0;colbg<16;colbg++) {
-          lutTablehh[colfg][colbg][ 0] = (colbg<<0) | (colbg<<8) | (colbg<<16) | (colbg<<24); // 0 0 0 0
-          lutTablehh[colfg][colbg][ 1] = (colbg<<0) | (colbg<<8) | (colbg<<16) | (colfg<<24); // 0 0 0 1
-          lutTablehh[colfg][colbg][ 2] = (colbg<<0) | (colbg<<8) | (colfg<<16) | (colbg<<24); // 0 0 1 0
-          lutTablehh[colfg][colbg][ 3] = (colbg<<0) | (colbg<<8) | (colfg<<16) | (colfg<<24); // 0 0 1 1
-          lutTablehh[colfg][colbg][ 4] = (colbg<<0) | (colfg<<8) | (colbg<<16) | (colbg<<24); // 0 1 0 0
-          lutTablehh[colfg][colbg][ 5] = (colbg<<0) | (colfg<<8) | (colbg<<16) | (colfg<<24); // 0 1 0 1
-          lutTablehh[colfg][colbg][ 6] = (colbg<<0) | (colfg<<8) | (colfg<<16) | (colbg<<24); // 0 1 1 0
-          lutTablehh[colfg][colbg][ 7] = (colbg<<0) | (colfg<<8) | (colfg<<16) | (colfg<<24); // 0 1 1 1
-
-          lutTablehh[colfg][colbg][ 8] = (colfg<<0) | (colbg<<8) | (colbg<<16) | (colbg<<24); // 1 0 0 0
-          lutTablehh[colfg][colbg][ 9] = (colfg<<0) | (colbg<<8) | (colbg<<16) | (colfg<<24); // 1 0 0 1
-          lutTablehh[colfg][colbg][10] = (colfg<<0) | (colbg<<8) | (colfg<<16) | (colbg<<24); // 1 0 1 0
-          lutTablehh[colfg][colbg][11] = (colfg<<0) | (colbg<<8) | (colfg<<16) | (colfg<<24); // 1 0 1 1
-          lutTablehh[colfg][colbg][12] = (colfg<<0) | (colfg<<8) | (colbg<<16) | (colbg<<24); // 1 1 0 0
-          lutTablehh[colfg][colbg][13] = (colfg<<0) | (colfg<<8) | (colbg<<16) | (colfg<<24); // 1 1 0 1
-          lutTablehh[colfg][colbg][14] = (colfg<<0) | (colfg<<8) | (colfg<<16) | (colbg<<24); // 1 1 1 0
-          lutTablehh[colfg][colbg][15] = (colfg<<0) | (colfg<<8) | (colfg<<16) | (colfg<<24); // 1 1 1 1
-        }
-    }
 }
 
 // End of file

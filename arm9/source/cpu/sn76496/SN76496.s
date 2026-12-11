@@ -5,6 +5,8 @@
 ;@  Created by Fredrik Ahlström on 2009-08-25.
 ;@  Copyright © 2009-2024 Fredrik Ahlström. All rights reserved.
 ;@
+;@  2026 wavemotion-dave switched from -32K=Silence to 0=Silence to better mix with SCC and new AY driver and added volume boost.
+;@
 #ifdef __arm__
 
 #include "SN76496.i"
@@ -30,10 +32,13 @@
 #define SN_ADDITION 0x00400000
 #ifdef SN_UPSHIFT
 	.equ USHIFT, SN_UPSHIFT
-	.equ ZERO_VOL, 0x0000
 #else
 	.equ USHIFT, 0
-	.equ ZERO_VOL, 0x8000
+#endif
+	.equ ZERO_VOL, 0x0000		;@ Output is 0 (silence) to 0x7FFF (all channels max)
+
+#ifndef SN_BOOST
+#define SN_BOOST 1		// 0 = 1.0x, 1 = 1.5x (+3.5dB), 2 = 2.0x (+6dB)
 #endif
 
 	.syntax unified
@@ -71,7 +76,7 @@ sn76496Mixer:				;@ r0=len, r1=dest, r2=snptr
 ;@----------------------------------------------------------------------------
 mixLoop:
 #ifdef SN_UPSHIFT
-	mov lr,#0x8000
+	mov lr,#ZERO_VOL
 innerMixLoop:
 #endif
 	adds r3,r3,#SN_ADDITION
@@ -99,9 +104,22 @@ innerMixLoop:
 	tst r0,#(1<<USHIFT)-1
 	add lr,lr,r12
 	bne innerMixLoop
-	cmp r0,#0
 #else
 	ldrh lr,[r2,r7]
+#endif
+#if SN_BOOST == 1
+	add lr,lr,lr,lsr#1			;@ x1.5
+#elif SN_BOOST == 2
+	mov lr,lr,lsl#1			;@ x2.0
+#endif
+#if SN_BOOST != 0
+	cmp lr,#0x8000				;@ Clamp to 0x7FFF
+	movcs lr,#0x8000
+	subcs lr,lr,#1
+#endif
+#ifdef SN_UPSHIFT
+	cmp r0,#0
+#else
 	subs r0,r0,#1
 #endif
 	strhpl lr,[r1],#2
@@ -240,7 +258,6 @@ calculateVolumes:
 	ldr r5,[r1,r5,lsl#2]
 	ldr r6,[r1,r6,lsl#2]
 
-	mov lr,#ZERO_VOL
 	add r12,r2,#calculatedVolumes
 	mov r1,#0x1E
 volLoop:
@@ -250,10 +267,11 @@ volLoop:
 	teq r1,r1,lsl#28
 	addmi r0,r0,r5
 	addcs r0,r0,r6
-	eor r0,lr,r0,lsr#2+USHIFT
+	mov r0,r0,lsr#3+USHIFT		;@ Max sum 0x3FFFC -> 0x7FFF, stays positive
 	strh r0,[r12,r1]
 	subs r1,r1,#2
 	bne volLoop
+	strh r1,[r12]				;@ Entry 0 = silence (old save states hold 0x8000 here)
 	strb r1,[r2,#snAttChg]
 	ldmfd sp!,{r0,r1,r3-r6,pc}
 

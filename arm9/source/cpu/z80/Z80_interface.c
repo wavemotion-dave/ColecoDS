@@ -54,30 +54,43 @@ ITCM_CODE void MegaCartBankSwitch(u8 bank)
 // ------------------------------------------------------------------------
 ITCM_CODE void MegaCartBankSwap(u8 bank)
 {
-    bank &= romBankMask;    
-    if (last_mega_bank != bank)   // Only if the bank was changed...
+    bank &= romBankMask;
+
+    if (last_mega_bank != bank && bMagicMegaCart)
     {
-        if (bMagicMegaCart)
+        MemoryMap[6] = ROM_Memory + ((u32)bank << 14);
+        MemoryMap[7] = MemoryMap[6] + 0x2000;
+
+        if (bank < 17)  // The first 272K of ROM is shadowed...
         {
-            MemoryMap[6] = ROM_Memory + ((u32)bank * (u32)0x4000);
-            MemoryMap[7] = MemoryMap[6] + 0x2000;
-            if (bank < 16) // First 256K of the ROM is in shadow VRAM for speed
-            {
-                //memcpy(RAM_Memory + 0xC000, ((u8*)0x06860000) + ((u32)bank * (u32)0x4000), 0x4000);
-                u32 *src = (u32 *) (((u8*)0x06860000) + ((u32)bank * (u32)0x4000));
-                u32 *dest = (u32*)(RAM_Memory + 0xC000);
-                for (int i=0; i < 4096/8; i++)
-                {
-                    *dest++ = *src++; *dest++ = *src++; *dest++ = *src++; *dest++ = *src++;
-                    *dest++ = *src++; *dest++ = *src++; *dest++ = *src++; *dest++ = *src++;
-                }                
-            }
-            else
-            {
-                memcpy(RAM_Memory + 0xC000, ROM_Memory + ((u32)bank * (u32)0x4000), 0x4000);
-            }
-            last_mega_bank = bank;
+            u32 *src = (u32 *)(0x06860000 + ((u32)bank << 14));
+            u32 *dest = (u32 *)(RAM_Memory + 0xC000);
+            u32 count = 128;
+
+            __asm__ volatile (
+                "1:\n"
+                "ldmia %0!, {r0-r7}\n"
+                "stmia %1!, {r0-r7}\n"
+                "ldmia %0!, {r0-r7}\n"
+                "stmia %1!, {r0-r7}\n"
+                "ldmia %0!, {r0-r7}\n"
+                "stmia %1!, {r0-r7}\n"
+                "ldmia %0!, {r0-r7}\n"
+                "stmia %1!, {r0-r7}\n"
+                "subs %2, %2, #1\n"
+                "bne 1b\n"
+                : "+&r"(src), "+&r"(dest), "+r"(count)
+                :
+                : "r0", "r1", "r2", "r3",
+                  "r4", "r5", "r6", "r7", "memory"
+            );
         }
+        else // Copy from slower main RAM
+        {
+            memcpy(RAM_Memory + 0xC000, ROM_Memory + ((u32)bank << 14), 0x4000);
+        }
+
+        last_mega_bank = bank;
     }
 }
 

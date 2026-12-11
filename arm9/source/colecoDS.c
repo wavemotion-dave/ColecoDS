@@ -453,7 +453,7 @@ ITCM_CODE mm_word OurSoundMixer(mm_word len, mm_addr dest, mm_stream_formats for
     if (soundEmuPause)  // If paused, just "mix" in mute sound chip... all channels are OFF
     {
         s16 *p = (s16*)dest;
-        for (int i=0; i<len*2; i++)
+        for (int i=0; i<len; i++)
         {
            *p++ = last_sample;      // To prevent pops and clicks... just keep outputting the last sample
         }
@@ -461,14 +461,14 @@ ITCM_CODE mm_word OurSoundMixer(mm_word len, mm_addr dest, mm_stream_formats for
     else if (myConfig.soundDriver) // Sound driver is either SND_DRV_WAVE or SND_DRV_BEEPER
     {
         s16 *p = (s16*)dest;
-        for (int i=0; i<len*2; i++)
+        for (int i=0; i<len; i++)
         {
             if (mixer_read == mixer_write) {wave_direct_skip=0; if (pv1000_mode) processDirectAudioSN(); else processDirectAudio();}
             *p++ = mixer[mixer_read];
             mixer_read = (mixer_read + 1) & WAVE_DIRECT_BUF_SIZE;
         }
         p--; last_sample = *p;
-        if (breather) {breather -= (len*2); if (breather < 0) breather = 0;}
+        if (breather) {breather -= len; if (breather < 0) breather = 0;}
     }
     else
     {
@@ -476,19 +476,20 @@ ITCM_CODE mm_word OurSoundMixer(mm_word len, mm_addr dest, mm_stream_formats for
         {
           if (msx_scc_enable)   // If SCC is enabled, we need to mix the AY with the SCC chips
           {
-              ay38910Mixer(len*2, mixbuf1, &myAY);
-              SCCMixer(len*4, mixbuf2, &mySCC);
+              ay38910Mixer(len, mixbuf1, &myAY);
+              SCCMixer(len*2, mixbuf2, &mySCC);
               
               s16 *p = (s16*)dest;
               int j=0;
-              for (int i=0; i<len*2; i++)
+              for (int i=0; i<len; i++)
               {
                   // ------------------------------------------------------------------------
                   // We normalize the samples and mix them carefully to minimize clipping...
                   // ------------------------------------------------------------------------
-                  s32 combined = (mixbuf1[i]) + ((mixbuf2[j] + mixbuf2[j+1])/2) + 32768;
+                  s32 combined = (mixbuf1[i]) + ((mixbuf2[j] + mixbuf2[j+1])/2);
                   j+=2;
                   if (combined >  32767) combined = 32767;
+                  else if (combined <  -32767) combined = -32767;
                   *p++ = (s16)combined;
               }
               p--; last_sample = *p;
@@ -498,47 +499,51 @@ ITCM_CODE mm_word OurSoundMixer(mm_word len, mm_addr dest, mm_stream_formats for
               if (myConfig.msxBeeper) 
               {
                     // If the Beeper is active, we mix in the SN chip which is producing the key beeper tone
-                    ay38910Mixer(len*2, mixbuf1, &myAY);
-                    sn76496Mixer(len*2, mixbuf2, &mySN);
+                    ay38910Mixer(len, mixbuf1, &myAY);
+                    sn76496Mixer(len, mixbuf2, &mySN);
                     s16 *p = (s16*)dest;
-                    for (int i=0; i<len*2; i++)
+                    for (int i=0; i<len; i++)
                     {
                         // ------------------------------------------------------------------------
                         // We normalize the samples and mix them carefully to minimize clipping...
                         // ------------------------------------------------------------------------
-                        s32 combined = (mixbuf1[i]) + (mixbuf2[i]) + 32768;
+                        s32 combined = (mixbuf1[i]) + (mixbuf2[i]);
                         if (combined >  32767) combined = 32767;
+                        else if (combined <  -32767) combined = -32767;
                         *p++ = (s16)combined;
                     }
                     p--; last_sample = *p;
               }
               else
               {
-                  ay38910Mixer(len*2, dest, &myAY);
-                  last_sample = ((s16*)dest)[len*2 - 1];
+                  ay38910Mixer(len, dest, &myAY);
+                  last_sample = ((s16*)dest)[len - 1];
               }
           }
         }
         else if (AY_Enable)  // If AY is enabled we mix the normal SN chip with the AY chip sound
         {
-            ay38910Mixer(len*2, mixbuf1, &myAY);
-            sn76496Mixer(len*2, mixbuf2, &mySN);
+            ay38910Mixer(len, mixbuf1, &myAY);
+            sn76496Mixer(len, mixbuf2, &mySN);
             s16 *p = (s16*)dest;
-            for (int i=0; i<len*2; i++)
+            for (int i=0; i<len; i++)
             {
-                // ------------------------------------------------------------------------
-                // We normalize the samples and mix them carefully to minimize clipping...
-                // ------------------------------------------------------------------------
-                s32 combined = (mixbuf1[i]) + (mixbuf2[i]) + 32768;
-                if (combined >  32767) combined = 32767;
+                s32 combined = (s32)mixbuf1[i] + (s32)mixbuf2[i];
+
+                // 87.5% volume (-1.16 dB)
+                combined = combined - (combined >> 3);
+
+                if (combined >  32767) combined =  32767;
+                else if (combined < -32768) combined = -32768;
+
                 *p++ = (s16)combined;
             }
             p--; last_sample = *p;
         }
         else  // This is the 'normal' case of just Colecovision SN sound chip output
         {
-            sn76496Mixer(len*2, dest, &mySN);
-            last_sample = ((s16*)dest)[len*2 - 1];
+            sn76496Mixer(len, dest, &mySN);
+            last_sample = ((s16*)dest)[len - 1];
         }
     }
 
@@ -557,17 +562,18 @@ ITCM_CODE void processDirectAudio(void)
     s16 mixbufB[8];
     int len = wave_direct_sample_table[wave_direct_skip++];
 
-    ay38910Mixer(len*2, mixbufA, &myAY);
-    sn76496Mixer(len*2, mixbufB, &mySN);
+    ay38910Mixer(len, mixbufA, &myAY);
+    sn76496Mixer(len, mixbufB, &mySN);
     if (breather) {return;}
     s32 combined;
-    for (int i=0; i<len*2; i++)
+    for (int i=0; i<len; i++)
     {
         // ------------------------------------------------------------------------
         // We normalize the samples and mix them carefully to minimize clipping...
         // ------------------------------------------------------------------------
-        combined = (mixbufA[i]) + (mixbufB[i]) + 32768;
+        combined = (mixbufA[i]) + (mixbufB[i]);
         if (combined >  32767) combined = 32767;
+        else if (combined <  -32767) combined = -32767;
         mixer[mixer_write] = (s16)combined;
         mixer_write++; mixer_write &= WAVE_DIRECT_BUF_SIZE;
         if (((mixer_write+1)&WAVE_DIRECT_BUF_SIZE) == mixer_read) {breather = 2048;}
@@ -584,9 +590,9 @@ ITCM_CODE void processDirectAudioSN(void)
     s16 mixbufA[8];
     int len = wave_direct_sample_table[wave_direct_skip++];
 
-    sn76496Mixer(len*2, mixbufA, &mySN);
+    sn76496Mixer(len, mixbufA, &mySN);
     if (breather) {return;}
-    for (int i=0; i<len*2; i++)
+    for (int i=0; i<len; i++)
     {
         mixer[mixer_write] = mixbufA[i];
         mixer_write++; mixer_write &= WAVE_DIRECT_BUF_SIZE;
@@ -619,7 +625,7 @@ void setupStream(void)
   myStream.sampling_rate  = sample_rate;            // sample_rate for the CV to match the SN/AY drivers
   myStream.buffer_length  = buffer_size;            // buffer length = (512+16)
   myStream.callback       = OurSoundMixer;          // set callback function
-  myStream.format         = MM_STREAM_16BIT_STEREO; // format = stereo 16-bit
+  myStream.format         = MM_STREAM_16BIT_MONO;   // format = mono 16-bit
   myStream.timer          = MM_TIMER0;              // use hardware timer 0
   myStream.manual         = false;                  // use automatic filling
   mmStreamOpen(&myStream);
@@ -3796,16 +3802,16 @@ void colecoDS_main(void)
 
 
 // ----------------------------------------------------------------------------------------
-// We steal 256K of the VRAM to hold a shadow copy of the ROM cart for fast swap...
+// We steal 272K of the VRAM to hold a shadow copy of the ROM cart for fast swap...
 // ----------------------------------------------------------------------------------------
 void useVRAM(void)
 {
   vramSetBankD(VRAM_D_LCD );        // Not using this for video but 128K of faster RAM always useful!  Mapped at 0x06860000 -   We use this block of 128K and the next block of 128K
-  vramSetBankE(VRAM_E_LCD );        // Not using this for video but 64K of faster RAM always useful!   Mapped at 0x06880000 -   to store up to 256K of ROM for fast swap with the 
+  vramSetBankE(VRAM_E_LCD );        // Not using this for video but 64K of faster RAM always useful!   Mapped at 0x06880000 -   to store up to (256+16)K of ROM for fast swap with the 
   vramSetBankF(VRAM_F_LCD );        // Not using this for video but 16K of faster RAM always useful!   Mapped at 0x06890000 -   Coleco 'super simplified' driver... mostly for DS-Lite/Phat use
   vramSetBankG(VRAM_G_LCD );        // Not using this for video but 16K of faster RAM always useful!   Mapped at 0x06894000 -   ..
   vramSetBankH(VRAM_H_LCD );        // Not using this for video but 32K of faster RAM always useful!   Mapped at 0x06898000 -   ..
-  vramSetBankI(VRAM_I_LCD );        // Not using this for video but 16K of faster RAM always useful!   Mapped at 0x068A0000 -   16K Used for the VDP Look Up Table
+  vramSetBankI(VRAM_I_LCD );        // Not using this for video but 16K of faster RAM always useful!   Mapped at 0x068A0000 -   .. total of 272K
 }
 
 /*********************************************************************************
